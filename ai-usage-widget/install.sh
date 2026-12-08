@@ -71,6 +71,9 @@ pkill -x AIUsage 2>/dev/null && sleep 1   # a running copy would swallow the lau
 rm -rf /Applications/AIUsage.app
 ditto "$SRC/dist/AIUsage.app" /Applications/AIUsage.app
 xattr -dr com.apple.quarantine /Applications/AIUsage.app 2>/dev/null || true
+# Keep only the /Applications copy registered: a registered dist/ copy goes stale when
+# this folder moves, and macOS then can't draw the widget.
+"$LSREG" -u "$SRC/dist/AIUsage.app" 2>/dev/null || true
 "$LSREG" -f /Applications/AIUsage.app
 pkill -f "UsageWidget.appex" 2>/dev/null || true   # drop a widget process running old code
 if [ $FIRST = 1 ]; then
