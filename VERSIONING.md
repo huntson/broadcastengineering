@@ -1,6 +1,6 @@
 # Versioning
 
-This repo is a monorepo of ~30 independently-released subprojects. Each has
+This repo is a monorepo of independently-released subprojects. Each has
 its own semver version and its own tag namespace.
 
 ## TL;DR
