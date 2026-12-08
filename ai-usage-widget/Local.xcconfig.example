@@ -1,0 +1,8 @@
+// Copy to Local.xcconfig (git-ignored) and fill in.
+
+// Team ID: Xcode > Settings > Accounts > your team, or developer.apple.com > Membership.
+DEVELOPMENT_TEAM = ABCDE12345
+
+// A reverse-DNS prefix you own. Keep it once the widget is installed: a new prefix
+// installs as a different app, and the widget has to be added to the desktop again.
+AIUSAGE_BUNDLE_ID_PREFIX = com.yourname

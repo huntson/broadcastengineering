@@ -1,0 +1,10 @@
+// Build settings for both targets. Your own values go in Local.xcconfig, which is
+// git-ignored and overrides these: copy Local.xcconfig.example and fill it in.
+
+// Reverse-DNS prefix you own. The app is <prefix>.aiusage, the widget <prefix>.aiusage.widget.
+AIUSAGE_BUNDLE_ID_PREFIX = com.example
+
+// Your Apple Developer Team ID (automatic signing needs one).
+DEVELOPMENT_TEAM =
+
+#include? "Local.xcconfig"
