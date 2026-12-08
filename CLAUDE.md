@@ -2,13 +2,18 @@
 
 ## This repo
 
-**broadcastengineering** — a monorepo of 5 subprojects: `ai-usage-widget`, `check-smb-sharemount`,
-`gv-surface-datetime-fix`, `k-frame status`, `k-frame-quartz-bridge`.
-Mix of scripts, Windows EXE apps and a macOS desktop widget.
+**broadcastengineering** — a monorepo of 4 subprojects: `ai-usage-widget`, `check-smb-sharemount`,
+`gv-surface-datetime-fix`, `k-frame status`.
+Mix of shell and PowerShell scripts and a macOS desktop widget.
 
 `fs-emu` used to live here. It moved to the `broadcastglue` monorepo when it
 became a licensed customer product; the `fs-emu/v0.2.0` tag remains as
 history. Work on it there, not here.
+
+`k-frame-quartz-bridge` was removed 2026-12-08: it is superseded by
+`broadcastglue/k-frame-quartz-aux-control`, its licensed successor. Its tags
+(`k-frame-quartz-bridge/v*`, the older `k-frame-quartz-bridge-v*`, `v1.0.1`…`v1.0.23`,
+`-latest`) and GitHub Releases (the free v1.0.x EXEs) remain as history.
 
 **Mode:** monorepo. Each subproject has its own `VERSION` file and its own
 tag namespace (`<subproject>/vX.Y.Z`). Note `k-frame status` has a space
@@ -21,19 +26,6 @@ scripts/release.sh <subproject>     # for EACH subproject you touched
 ```
 
 The script is idempotent — silent no-op when nothing releasable.
-
-## ⚠️ Tag-triggered GitHub Actions
-
-Pushing the tag `k-frame-quartz-bridge/vX.Y.Z` triggers a Windows EXE
-build (`.github/workflows/build-k-frame-quartz-bridge.yml`, ~5 min). The
-workflow reads `VERSION` from git, builds `k-frame-quartz-bridge.exe`, and
-attaches it to the GitHub Release created by the tag. **Don't push
-throwaway/test tags for this subproject** — every pushed tag publishes a
-customer-visible release.
-
-Historical hyphen-convention tags (`k-frame-quartz-bridge-v1.0.1` …
-`-v1.0.5`, `v1.0.1` … `v1.0.23`, `-latest`) exist as archaeological
-evidence from before the protocol rollout. No new ones are created.
 
 ## Commit format — REQUIRED (enforced by .githooks/commit-msg)
 
