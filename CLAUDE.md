@@ -2,9 +2,9 @@
 
 ## This repo
 
-**broadcastengineering** — a monorepo of 3 broadcast-engineering subprojects:
+**broadcastengineering** — a monorepo of 5 subprojects: `ai-usage-widget`, `check-smb-sharemount`,
 `gv-surface-datetime-fix`, `k-frame status`, `k-frame-quartz-bridge`.
-Mix of scripts and Windows EXE apps.
+Mix of scripts, Windows EXE apps and a macOS desktop widget.
 
 `fs-emu` used to live here. It moved to the `broadcastglue` monorepo when it
 became a licensed customer product; the `fs-emu/v0.2.0` tag remains as
