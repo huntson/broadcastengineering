@@ -79,7 +79,11 @@ lock = threading.Lock()
 served = {"host": HOST, "updated_at": None, "accounts": {}}
 current = {"cfg": dict(DEFAULTS)}  # latest config, read by the server thread
 peer_status = {}                   # peer -> {"ok", "error", "at", "host", "accounts"}
-wake = threading.Event()           # set by a config change to run a cycle now
+wake = threading.Event()           # set to run a cycle now: a config change or a refresh tap
+cycle_done = threading.Condition() # notified after every cycle; guards cycles
+cycles = [0]                       # cycles finished since start (a /refresh waits for the next)
+MANUAL_MIN_AGE = 120               # an early cycle doesn't re-poll a reading younger than this
+REFRESH_WAIT = 25                  # seconds a /refresh waits for its cycle
 
 
 def log(*a):
@@ -605,8 +609,12 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(served)
 
     def do_POST(self):
-        if self.path.split("?")[0] != "/config" or not self.loopback():
+        path = self.path.split("?")[0]
+        if path not in ("/config", "/refresh") or not self.loopback():
             self.send_error(404)
+            return
+        if path == "/refresh":
+            self.reply(request_refresh())
             return
         try:
             n = int(self.headers.get("Content-Length") or 0)
@@ -623,6 +631,21 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+def request_refresh():
+    """The widget's refresh button: run a cycle now and wait for it, so the widget's
+    reload right after the tap shows the result. It costs no extra API calls when
+    tapped repeatedly: an early cycle skips accounts read in the last MANUAL_MIN_AGE
+    seconds and accounts waiting out a 429."""
+    t0 = now()
+    with cycle_done:
+        start = cycles[0]
+        wake.set()
+        finished = cycle_done.wait_for(lambda: cycles[0] > start, timeout=REFRESH_WAIT)
+    log("refresh: %s in %.1fs" % ("done" if finished else "still running", now() - t0))
+    with lock:
+        return {"ok": True, "finished": bool(finished), "updated_at": served["updated_at"]}
+
+
 def start_server(cfg):
     """Listens on all interfaces; requests from other Macs are refused unless sharing is on."""
     srv = ThreadingHTTPServer(("0.0.0.0", cfg["port"]), Handler)
@@ -632,7 +655,7 @@ def start_server(cfg):
 
 # ---------------------------------------------------------------- main loop
 
-def cycle(cfg, c, last):
+def cycle(cfg, c, last, early=False):
     vault = vault_load_all()
     live, unsure = [], set()
     try:
@@ -681,9 +704,9 @@ def cycle(cfg, c, last):
         retry_at, strikes = _backoff.get(k, (0, 0))
         if now() < retry_at and k in accounts:
             continue
-        if now() - (accounts.get(k, {}).get("fetched_at") or 0) < 60 and \
+        if now() - (accounts.get(k, {}).get("fetched_at") or 0) < (MANUAL_MIN_AGE if early else 60) and \
                 accounts[k].get("host") == HOST:
-            continue  # a config change woke us early; don't re-poll a fresh reading
+            continue  # woken early (refresh tap, config change): don't re-poll a fresh reading
         rec = poll(v)
         if "retry_after" in rec:
             # Honor Retry-After, doubling from the poll interval on repeated 429s.
@@ -759,12 +782,13 @@ def main():
         log("server failed:", e)
     c = db()
     once = "--once" in sys.argv
+    early = False
     while True:
         cfg = current["cfg"] = load_config()
         if publisher:
             publisher.configure(cfg.get("mqtt"), cfg.get("mqtt_prefix"))
         try:
-            last = cycle(cfg, c, last)
+            last = cycle(cfg, c, last, early)
             write_json(OUT, {"host": HOST, "updated_at": now(), "accounts": last}, 0o644)
             snapshot = json.loads(json.dumps(last))  # cycle() mutates records later
             with lock:
@@ -773,11 +797,14 @@ def main():
             publish_accounts(snapshot)
         except Exception as e:
             log("cycle error:", e)
+        with cycle_done:
+            cycles[0] += 1
+            cycle_done.notify_all()
         if once:
             if publisher:
                 publisher.close()  # flushes the queue and says "offline" before exiting
             return
-        wake.wait(max(60, int(cfg["interval_seconds"])))
+        early = wake.wait(max(60, int(cfg["interval_seconds"])))  # True: woken, not timed out
         wake.clear()
 
 

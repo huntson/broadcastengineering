@@ -349,7 +349,8 @@ struct Message: View {
             HStack(spacing: 0) {
                 Eyebrow(left: "AI USAGE")
                 Spacer(minLength: 6)
-                GearLink()
+                RefreshButton()
+                GearLink().padding(.leading, 4)
             }
             Text(text)
                 .font(.system(size: 12, weight: .medium))
@@ -449,6 +450,7 @@ struct UsageBoard: View {
                 }
                 if family != nil {
                     if !paged { Spacer(minLength: 6) }
+                    RefreshButton().padding(.leading, 4)
                     GearLink().padding(.leading, 4)
                 }
             }

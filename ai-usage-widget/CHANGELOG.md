@@ -14,5 +14,7 @@ Initial tracked release.
 - Collector LaunchAgent that reads local CLI logins (read-only), keeps logged-out accounts
   updating from its own vault, merges other Macs' readings, and serves `usage.json` on loopback.
 - Settings app: peer Macs, shared key, renames, hiding, poll interval, MQTT phone feed.
+- ↻ refresh button in the widget header; a refresh never re-polls an account read in the
+  last 2 minutes or one waiting out a 429, so repeated taps cost no extra API calls.
 - Optional MQTT → Home Assistant feed with discovery; topic prefix set by `mqtt_prefix`.
 - Signing values (team ID, bundle ID prefix) come from a git-ignored `Local.xcconfig`.

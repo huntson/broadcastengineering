@@ -5,6 +5,7 @@ import Foundation
 /// this is its only data source.
 enum Collector {
     static let url = URL(string: "http://127.0.0.1:8790/usage.json")!
+    static let refreshURL = URL(string: "http://127.0.0.1:8790/refresh")!
 }
 
 struct UsageFile: Codable {

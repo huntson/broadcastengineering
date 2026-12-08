@@ -91,6 +91,11 @@ and config). Remove the widget from the desktop first.
   (marked old) instead of showing an error.
 - If the live login's token has expired (the CLI hasn't run for hours), the card
   keeps its last numbers, marked as old, until you run that CLI once.
+- The ↻ in the widget's header asks the collector to check now and redraws the widget
+  when it's done. Tapping it again and again costs no extra API calls: a check it
+  starts skips any account read in the last 2 minutes and any account waiting out a
+  429, so those taps just redraw from the latest numbers. Accounts from another Mac
+  show that Mac's latest reading.
 
 Tokens go only to the service that issued them. Other Macs and the phone feed get
 usage numbers, account names and plans, never tokens. The usage endpoints are the ones
