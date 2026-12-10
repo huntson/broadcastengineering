@@ -3,6 +3,20 @@
 All notable changes to the AI Usage macOS desktop widget and its collector.
 Versions follow [semver](https://semver.org); see `../VERSIONING.md`.
 
+## 0.2.0 — 2026-12-10
+
+### Added
+- Idle accounts stay current, on the timer and on ↻. An expired Claude login (a T3 Code
+  Claude account, or `~/.claude` overnight) is renewed by Claude Code itself, started
+  for that account with no prompt. An expired Gemini (Antigravity) sign-in is renewed in
+  a private scratch copy, so T3 Code's files are never written. Neither uses any plan.
+
+### Fixed
+- An account signed in twice (`~/.claude` and a T3 Code account folder) is read with its
+  newest login. Before, an idle copy's expired token could mark an account in use OLD.
+
+Codex is unchanged: only Codex may renew its login (single-use refresh token).
+
 ## 0.1.0 — 2026-12-08
 
 Initial tracked release.
