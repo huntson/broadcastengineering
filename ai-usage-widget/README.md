@@ -77,9 +77,21 @@ and config). Remove the widget from the desktop first.
 - Every cycle (default 180 s), the collector reads the live Claude Code login
   (keychain `Claude Code-credentials*`) and every Codex `auth.json` in
   `codex_homes`. It only ever reads these; it never refreshes or writes them.
+  Claude logins live in `~/.claude` and in every Claude account set up in T3 Code
+  (each one's folder, e.g. `~/.claude-bg`), plus any other `~/.claude-*` folder.
+  When one has expired because nothing used it for hours, the collector starts
+  Claude Code for that account the way T3 Code's own check does: no prompt is sent,
+  so it uses none of the plan, and Claude Code renews and saves the login itself.
   Gemini: the Antigravity sign-in file (`gemini_tokens` globs; T3 Code's profile by default) is read
-  and its `retrieveUserQuotaSummary` quota shown. The collector can't renew that short-lived token;
-  Antigravity/T3 Code does, so a stale one shows an error until they run.
+  and its `retrieveUserQuotaSummary` quota shown. Its token lasts an hour. When an account
+  hasn't been used for that long, the collector copies the file into a scratch folder,
+  has Antigravity renew the copy (it opens a session there, with no prompt), reads the
+  new token and deletes the folder. The real file, T3 Code's profile and its chats are
+  never touched, and the real sign-in keeps working (Google doesn't rotate it).
+- Codex: Codex renews its own login whenever it runs; the token lasts about 10 days.
+  The collector doesn't renew it, because OpenAI rotates the login on every renewal and a
+  copy renewed elsewhere would sign Codex out. A card for a Codex account unused that long
+  shows OLD until Codex runs once.
 - It copies each login it sees into `vault/` (0600). After `/login` or
   `codex login` switches to another account, the old account's copy belongs to the
   collector, which refreshes it so that account's usage keeps updating.
@@ -89,8 +101,12 @@ and config). Remove the widget from the desktop first.
 - When an endpoint answers 429, the collector waits out `Retry-After` and doubles
   the wait on each repeat 429, up to 1 h. The card keeps its last reading
   (marked old) instead of showing an error.
-- If the live login's token has expired (the CLI hasn't run for hours), the card
-  keeps its last numbers, marked as old, until you run that CLI once.
+- If a live Codex login has expired (the CLI hasn't run for hours), or a Claude
+  login couldn't be renewed (tried again every 30 min), the card keeps its last
+  numbers, marked as old, until you run that CLI once.
+- An account logged in in more than one place (`~/.claude` and a `CLAUDE_CONFIG_DIR`,
+  or two Codex homes) is read with its freshest login, so a place left idle doesn't
+  mark it old while another is in use.
 - The ↻ in the widget's header asks the collector to check now and redraws the widget
   when it's done. Tapping it again and again costs no extra API calls: a check it
   starts skips any account read in the last 2 minutes and any account waiting out a

@@ -4,7 +4,10 @@ this Mac has ever been logged into, optionally merges in other Macs' views, and
 writes usage.json for the desktop widget.
 
 Live credentials (Claude Code keychain item, ~/.codex/auth.json) are only ever
-READ. When an account is logged out here, its last token copy in the vault is
+READ. An expired Claude login is renewed by Claude Code itself, which the collector
+starts for that account without a prompt (renew_claude); an expired Gemini sign-in
+is renewed by Antigravity in a private copy (renew_gemini). When an account is
+logged out here, its last token copy in the vault is
 owned by this collector and refreshed as needed. Peers exchange usage numbers
 only, never tokens.
 """
@@ -13,11 +16,14 @@ import glob
 import hashlib
 import json
 import os
+import queue
 import re
+import shutil
 import socket
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -224,10 +230,19 @@ def vault_save(v):
     write_json(vault_path(v["key"]), v)
 
 
+def digest(tok):
+    return hashlib.sha256(tok.encode()).hexdigest()
+
+
 # ---------------------------------------------------------------- live credential discovery
 
 _profile_cache = {}
 _backoff = {}  # account key -> (retry_at, consecutive 429s)
+_renew_tried = {}  # keychain service or Gemini source -> last renewal attempt
+_gemini_renewed = {}  # Gemini email -> (access token, expiry) renewed by renew_gemini
+RENEW_RETRY = 1800  # a login is asked to renew at most every 30 min
+CLAUDE_BINS = ["~/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
+T3_SETTINGS = os.path.join(HOME, ".t3", "userdata", "settings.json")
 
 
 def claude_services():
@@ -240,6 +255,72 @@ def claude_services():
     return sorted(svcs) or ["Claude Code-credentials"]
 
 
+def claude_item(svc):
+    r = subprocess.run(["security", "find-generic-password", "-s", svc, "-w"],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        return None
+    try:
+        o = json.loads(r.stdout).get("claudeAiOauth") or {}
+    except Exception:
+        return None
+    return o if o.get("accessToken") else None
+
+
+def claude_config_dirs():
+    """Keychain service -> the Claude config dir whose login it holds; None is ~/.claude,
+    whose item has no suffix. Claude Code names any other dir's item 'Claude
+    Code-credentials-' + the first 8 hex digits of sha256(dir). The dirs are T3 Code's
+    Claude accounts (each one's homePath) and any ~/.claude-* folder."""
+    dirs = set(glob.glob(os.path.join(HOME, ".claude-*")))
+    t3 = (read_json(T3_SETTINGS) or {}).get("providerInstances") or {}
+    for inst in (t3.values() if isinstance(t3, dict) else []):
+        home = isinstance(inst, dict) and inst.get("driver") == "claudeAgent" and \
+            (inst.get("config") or {}).get("homePath")
+        if isinstance(home, str) and home:
+            dirs.add(os.path.abspath(os.path.expanduser(home)))
+    out = {"Claude Code-credentials": None}
+    for d in dirs:
+        if os.path.isdir(d):
+            out["Claude Code-credentials-" + digest(d)[:8]] = d
+    return out
+
+
+def claude_bin():
+    for b in CLAUDE_BINS:
+        b = os.path.expanduser(b)
+        if os.access(b, os.X_OK):
+            return b
+    return None
+
+
+def renew_claude(config_dir):
+    """Has Claude Code renew its own expired login, the way T3 Code's provider check does:
+    start it for that account, ask only for the account's usage, and let it exit. No
+    message is sent, so it uses none of the plan, and Claude Code saves the new login
+    itself. The collector still never writes a login."""
+    exe = claude_bin()
+    if not exe:
+        log("can't renew Claude logins: claude not found in", CLAUDE_BINS)
+        return
+    env = dict(os.environ, ENABLE_CLAUDEAI_MCP_SERVERS="false", CLAUDE_CODE_AUTO_CONNECT_IDE="0",
+               CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL="1")
+    env.pop("CLAUDE_CONFIG_DIR", None)
+    if config_dir:
+        env["CLAUDE_CONFIG_DIR"] = config_dir
+    reqs = "".join(json.dumps({"type": "control_request", "request_id": rid, "request": req}) + "\n"
+                   for rid, req in (("init", {"subtype": "initialize"}),
+                                    ("usage", {"subtype": "get_usage", "skip_behaviors": True})))
+    try:
+        subprocess.run([exe, "-p", "--output-format", "stream-json", "--verbose",
+                        "--input-format", "stream-json", "--no-session-persistence",
+                        "--settings", '{"disableAllHooks":true}',
+                        "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}'],
+                       input=reqs, capture_output=True, text=True, timeout=60, env=env, cwd=BASE)
+    except Exception as e:
+        log("renewing Claude login failed for", config_dir or "~/.claude", e)
+
+
 def plan_name(org_type, tier):
     m = re.search(r"(\d+x)", tier or "")
     name = (org_type or "").replace("claude_", "").replace("_", " ").title()
@@ -250,22 +331,42 @@ def claude_live(vault):
     """Returns (found, unidentified). An unidentified live login is one whose
     account could not be resolved; while one exists, nothing is marked logged out."""
     found, unidentified = [], 0
-    by_refresh = {v.get("refresh"): v for v in vault.values()
-                  if v.get("provider") == "claude" and v.get("refresh")}
+    # Hashed refresh token -> account: each account's current token and those of every
+    # place it's logged in (cycle's `sources`). An idle place's expired token can't be
+    # identified by a profile call, so it has to be recognized here.
+    by_refresh = {}
+    for v in vault.values():
+        if v.get("provider") == "claude":
+            for d in list((v.get("sources") or {}).values()) + \
+                    ([digest(v["refresh"])] if v.get("refresh") else []):
+                by_refresh[d] = v
+    items = {}
     for svc in claude_services():
-        r = subprocess.run(["security", "find-generic-password", "-s", svc, "-w"],
-                           capture_output=True, text=True)
-        if r.returncode != 0:
-            continue
-        try:
-            o = json.loads(r.stdout).get("claudeAiOauth") or {}
-        except Exception:
-            continue
-        if not o.get("accessToken"):
-            continue
-        h = hashlib.sha256(o["accessToken"].encode()).hexdigest()
+        o = claude_item(svc)
+        if o:
+            items[svc] = o
+    # A login nothing has used for hours (a T3 Code account, ~/.claude overnight) has
+    # expired: have Claude Code renew it, all at once, then read it again.
+    dirs = claude_config_dirs()
+    due = [s for s, o in items.items() if s in dirs and
+           (o.get("expiresAt") or 0) / 1000.0 < now() + 120 and
+           now() - _renew_tried.get(s, 0) > RENEW_RETRY]
+    for s in due:
+        _renew_tried[s] = now()
+    threads = [threading.Thread(target=renew_claude, args=(dirs[s],)) for s in due]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    for s in due:
+        items[s] = claude_item(s) or items[s]
+        ok = (items[s].get("expiresAt") or 0) / 1000.0 > now() + 120
+        log("renewed Claude login" if ok else "couldn't renew Claude login", "in",
+            dirs[s] or "~/.claude")
+    for svc, o in items.items():
+        h = digest(o["accessToken"])
         prof = _profile_cache.get(h)
-        known = by_refresh.get(o.get("refreshToken"))
+        known = o.get("refreshToken") and by_refresh.get(digest(o["refreshToken"]))
         if prof is None and known:
             prof = {"uuid": known["key"].split(":", 1)[1], "email": known.get("email"),
                     "plan": known.get("plan")}
@@ -314,10 +415,96 @@ def codex_live(cfg):
     return found
 
 
+def antigravity_bin():
+    """T3 Code's managed Antigravity (the release its active.json names), else one on disk."""
+    for act in glob.glob(os.path.join(HOME, ".t3", "tools", "antigravity-acp", "*", "active.json")):
+        rel = str((read_json(act) or {}).get("releaseId") or "")
+        exe = os.path.join(os.path.dirname(act), "versions", rel, "antigravity")
+        if re.fullmatch(r"[0-9a-f]+", rel) and os.access(exe, os.X_OK):
+            return exe
+    for b in ("/opt/homebrew/bin/antigravity", "/usr/local/bin/antigravity", "~/.local/bin/antigravity"):
+        b = os.path.expanduser(b)
+        if os.access(b, os.X_OK):
+            return b
+    return None
+
+
+def acp_session(exe, gemini_dir, app_dir):
+    """Starts `antigravity acp` on gemini_dir and opens a session, the way T3 Code does,
+    then lets it exit. No prompt is sent. Each request waits for its reply: closing stdin
+    early cancels Antigravity's sign-in. True if the session opened."""
+    env = dict(os.environ, AGY_CLI_FORCE_FILE_TOKEN_STORAGE="1")  # never the shared keychain item
+    p = subprocess.Popen([exe, "acp", "--gemini-dir", gemini_dir, "--app-data-dir", app_dir,
+                          "--disable-telemetry"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL, text=True, env=env, cwd=gemini_dir)
+    lines = queue.Queue()
+    threading.Thread(target=lambda: [lines.put(l) for l in p.stdout], daemon=True).start()
+    opened = False
+    try:
+        for rid, method, params in ((1, "initialize", {"protocolVersion": 1, "clientCapabilities": {}}),
+                                    (2, "session/new", {"cwd": gemini_dir, "mcpServers": []})):
+            p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": rid, "method": method,
+                                      "params": params}) + "\n")
+            p.stdin.flush()
+            end = now() + 30
+            reply = None
+            while reply is None and now() < end:
+                try:
+                    o = json.loads(lines.get(timeout=max(0.1, end - now())))
+                except queue.Empty:
+                    break
+                except ValueError:
+                    continue
+                if o.get("id") == rid:
+                    reply = o
+            if not reply or "error" in reply:
+                break
+            opened = rid == 2
+    finally:
+        try:
+            p.stdin.close()
+            p.wait(10)
+        except Exception:
+            p.kill()
+            p.wait()
+    return opened
+
+
+def renew_gemini(path):
+    """Has Antigravity renew an expired Google sign-in in a private copy: the file goes
+    into a scratch folder, Antigravity opens a session there (no prompt), and the renewed
+    token is read back before the folder is deleted. The live file, T3 Code's profile and
+    its chats are never touched; Google sign-ins don't rotate, so the live one keeps
+    working. Returns (access_token, expiry) or None."""
+    exe = antigravity_bin()
+    if not exe:
+        log("can't renew Gemini sign-ins: Antigravity not found")
+        return None
+    app_dir = os.path.basename(os.path.dirname(path))
+    tmp = tempfile.mkdtemp(prefix="gemini-renew-", dir=BASE)  # 0700
+    try:
+        os.makedirs(os.path.join(tmp, app_dir))
+        for name in (os.path.basename(path), "settings.json"):
+            src = os.path.join(os.path.dirname(path), name)
+            if os.path.isfile(src):
+                shutil.copyfile(src, os.path.join(tmp, app_dir, name))
+                os.chmod(os.path.join(tmp, app_dir, name), 0o600)
+        acp_session(exe, tmp, app_dir)
+        t = (read_json(os.path.join(tmp, app_dir, os.path.basename(path))) or {}).get("token") or {}
+        exp = parse_iso(t.get("expiry") or "") or 0
+        return (t["access_token"], exp) if t.get("access_token") and exp > now() + 120 else None
+    except Exception as e:
+        log("renewing Gemini sign-in failed for", path, e)
+        return None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def gemini_live(cfg):
     """Antigravity's Google sign-in (what T3 Code uses). The file holds a short-lived
-    access token that Antigravity renews while it runs; we can't renew it ourselves
-    (the OAuth client secret isn't in the file), so a stale token just shows an error."""
+    access token that Antigravity renews while it runs. An account nothing has used for
+    an hour has an expired one: renew_gemini gets a fresh token for the widget without
+    touching the file (we can't renew it ourselves: the OAuth client secret isn't in it)."""
     best = {}
     for pat in cfg["gemini_tokens"]:
         for path in glob.glob(os.path.expanduser(pat)):
@@ -334,6 +521,26 @@ def gemini_live(cfg):
                 "plan": "Antigravity", "source": "file:" + path,
                 "access": t["access_token"], "refresh": None, "expires": exp,
             }
+    stale = [g for g in best.values() if g["expires"] < now() + 120]
+    due = [g for g in stale if (_gemini_renewed.get(g["email"]) or (0, 0))[1] < now() + 120 and
+           now() - _renew_tried.get(g["source"], 0) > RENEW_RETRY]
+    for g in due:
+        _renew_tried[g["source"]] = now()
+
+    def renew(g):
+        got = renew_gemini(g["source"][len("file:"):])
+        if got:
+            _gemini_renewed[g["email"]] = got
+        log("renewed Gemini sign-in" if got else "couldn't renew Gemini sign-in", "for", g["email"])
+    threads = [threading.Thread(target=renew, args=(g,)) for g in due]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    for g in stale:
+        got = _gemini_renewed.get(g["email"])
+        if got and got[1] > now() + 120:
+            g["access"], g["expires"] = got
     return list(best.values())
 
 
@@ -678,15 +885,25 @@ def cycle(cfg, c, last, early=False):
         unsure.add("gemini")
     live_keys = {l["key"] for l in live}
     live_refresh = {l["refresh"] for l in live if l.get("refresh")}
+    # One account can be logged in in two places (~/.claude and a CLAUDE_CONFIG_DIR keep
+    # separate keychain items). Its freshest login is used: the idle place's expired token
+    # would otherwise mark an account that is in use as expired.
+    newest = {}
     for l in live:
-        v = vault.get(l["key"], {})
+        if l["key"] not in newest or l["expires"] > newest[l["key"]]["expires"]:
+            newest[l["key"]] = l
+    for k, l in newest.items():
+        v = vault.get(k, {})
         if not v.get("active"):
             log("captured login:", l["email"], "from", l["source"])
         v.update(l)
+        # Every place's refresh token, hashed, so claude_live still knows whose the idle copy is.
+        v.setdefault("sources", {}).update(
+            (c["source"], digest(c["refresh"])) for c in live if c["key"] == k and c.get("refresh"))
         v.pop("dead", None)
         v["active"] = True
         v["captured_at"] = now()
-        vault[l["key"]] = v
+        vault[k] = v
         vault_save(v)
     for k, v in vault.items():
         if v.get("refresh") in live_refresh:
@@ -769,6 +986,8 @@ def main():
     for d in (BASE, VAULT):
         os.makedirs(d, exist_ok=True)
     os.chmod(VAULT, 0o700)
+    for d in glob.glob(os.path.join(BASE, "gemini-renew-*")):  # left by a crash mid-renewal
+        shutil.rmtree(d, ignore_errors=True)
     if mqttpub:
         publisher = mqttpub.Publisher(HOST, log, os.path.join(BASE, "mqtt-published.json"))
     else:
