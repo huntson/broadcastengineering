@@ -1,0 +1,14 @@
+// Build settings for both targets. Your own values go in Local.xcconfig, which is
+// git-ignored and overrides these: copy Local.xcconfig.example and fill it in.
+
+// Reverse-DNS prefix you own. The app is <prefix>.githubspend, the widget <prefix>.githubspend.widget.
+GITHUBSPEND_BUNDLE_ID_PREFIX = com.example
+
+// Your Apple Developer Team ID (automatic signing needs one).
+DEVELOPMENT_TEAM =
+
+// App group shared by the app and the widget (token, month, saved numbers). macOS needs
+// it prefixed with the team ID when the app has no provisioning profile.
+GITHUBSPEND_APP_GROUP = $(DEVELOPMENT_TEAM).$(GITHUBSPEND_BUNDLE_ID_PREFIX).githubspend
+
+#include? "Local.xcconfig"

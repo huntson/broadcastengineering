@@ -1,0 +1,9 @@
+// Copy to Local.xcconfig (git-ignored) and fill in.
+
+// Team ID: Xcode > Settings > Accounts > your team, or developer.apple.com > Membership.
+DEVELOPMENT_TEAM = ABCDE12345
+
+// A reverse-DNS prefix you own. Keep it once the widget is installed: a new prefix
+// installs as a different app with a new app group, so the token has to be entered
+// again and the widget added to the desktop again.
+GITHUBSPEND_BUNDLE_ID_PREFIX = com.yourname
