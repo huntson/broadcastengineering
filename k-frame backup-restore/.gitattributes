@@ -1,0 +1,2 @@
+# keep the launcher with Windows line endings so double-click works
+*.bat text eol=crlf
