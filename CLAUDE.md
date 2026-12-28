@@ -2,8 +2,8 @@
 
 ## This repo
 
-**broadcastengineering** — a monorepo of 5 subprojects: `ai-usage-widget`, `check-smb-sharemount`,
-`github-spend-widget`, `gv-surface-datetime-fix`, `k-frame status`.
+**broadcastengineering** — a monorepo of 6 subprojects: `ai-usage-widget`, `check-smb-sharemount`,
+`github-spend-widget`, `gv-surface-datetime-fix`, `k-frame backup-restore`, `k-frame status`.
 Mix of shell and PowerShell scripts and two macOS desktop widgets.
 
 `fs-emu` used to live here. It moved to the `broadcastglue` monorepo when it
@@ -16,8 +16,8 @@ history. Work on it there, not here.
 `-latest`) and GitHub Releases (the free v1.0.x EXEs) remain as history.
 
 **Mode:** monorepo. Each subproject has its own `VERSION` file and its own
-tag namespace (`<subproject>/vX.Y.Z`). Note `k-frame status` has a space
-in its directory name; `release.sh` slugs it to `k-frame-status` for tags
+tag namespace (`<subproject>/vX.Y.Z`). Note `k-frame status` and `k-frame backup-restore` have a space
+in their directory names; `release.sh` slugs it to `k-frame-status` for tags
 (git refs can't contain spaces).
 
 **Release command** (run before ending a session that made commits):
