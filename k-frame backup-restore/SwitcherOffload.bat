@@ -110,15 +110,15 @@ function Find-Unfinished($root, $label, $ip) {
     if ($found.Count) { $found | Sort-Object Time -Descending | Select-Object -First 1 } else { $null }
 }
 
-# ---------------- settings (remembers last IP / location) ----------------
+# ---------------- settings (remembers last IP / folder / image store answer) ----------------
 $cfg = [pscustomobject]@{
     IP       = $DefaultIP
-    DestRoot = (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Switcher_Offloads')
+    DestRoot = $(if ($env:SO_BAT) { Split-Path -Parent $env:SO_BAT } else { [Environment]::GetFolderPath('Desktop') })   # default: the folder this script is in
     Remote   = $DefaultRemote
     Backup   = 'N'
 }
 if (Test-Path $SettingsFile) {
-    try { $saved = Get-Content $SettingsFile -Raw | ConvertFrom-Json; foreach ($k in 'IP', 'DestRoot', 'Remote', 'Backup') { if ($saved.$k) { $cfg.$k = $saved.$k } } } catch {}
+    try { $saved = Get-Content $SettingsFile -Raw | ConvertFrom-Json; foreach ($k in 'IP', 'Remote', 'Backup') { if ($saved.$k) { $cfg.$k = $saved.$k } } } catch {}
 }
 function Save-Settings { try { New-Item -ItemType Directory -Force $SettingsDir | Out-Null; $cfg | ConvertTo-Json | Set-Content $SettingsFile } catch {} }
 

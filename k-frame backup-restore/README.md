@@ -25,7 +25,7 @@ Double-click `SwitcherOffload.bat`. The first question is **(B)ack up FROM a dev
    You can change the address or skip it.
 3. The device is scanned. You get a table of folders with file count, size and estimated time, and can copy
    **all** or **select** folders.
-4. Pick where to save (Enter = last used, `B` = browse). Free space is checked first.
+4. Pick where to save (Enter = the folder the script is in, `B` = browse, or type a path). Free space is checked first.
    Files go into `Frame_<ip>_<date>` and `ImageStore_<ip>_<date>` under that location.
 5. Copy runs with a progress bar (files, bytes, elapsed, ETA, current file). Every file is then size-verified
    and a manifest CSV is written to `_offload_logs`.
@@ -58,7 +58,7 @@ Every backup and restore writes a status file. Run the tool again:
 - Passive and active FTP are alternated across up to 6 attempts, with a 15 s pause between them.
 - Close any Explorer windows browsing the device first.
 - Defaults (`$DefaultIP`, `$DefaultRemote`, credentials `anonymous`/`guest`, speed estimates) are at the top of
-  the script. Last-used IP, folder, save location and the image store choice are remembered in
+  the script. Last-used IP, device folder and the image store choice are remembered in
   `%APPDATA%\SwitcherOffload\settings.json`.
 
 ## Status
